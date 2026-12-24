@@ -29,6 +29,11 @@ RUN OPENSSL_STATIC=1 PKG_CONFIG_ALL_STATIC=1 TUNNEL_AGENT_VERSION="$TUNNEL_AGENT
       target/release/tunnel-agent \
       vendor/wstunnel/target/release/wstunnel
 
+# Session-preserving local LB runtime shipped alongside the agent bundle.
+RUN cc -O2 -static -Wall -Wextra -o target/release/tunnel-lb2 tools/lb/tunnel-lb2.c \
+    && strip --strip-unneeded target/release/tunnel-lb2
+
 FROM scratch AS export
 COPY --from=build /src/tunnel-agent/target/release/tunnel-agent /tunnel-agent
 COPY --from=build /src/tunnel-agent/vendor/wstunnel/target/release/wstunnel /wstunnel
+COPY --from=build /src/tunnel-agent/target/release/tunnel-lb2 /tunnel-lb2

@@ -186,6 +186,82 @@ services before this canary demonstrates a stable management connection.
 
 ## 5. Canary promotion criteria
 
+### Run the read-only management smoke gate
+
+After the candidate is on testing, run `Canary smoke` from the Actions tab
+with its exact version tag and the UTC timestamp recorded immediately before
+testing activation (`date -u +%Y-%m-%dT%H:%M:%SZ`). The workflow does not publish, install, restart,
+or promote anything. It compares GitHub release checksums with D1, checks
+the running AMD64 executable and desired revision on `de-1` and `ir-6`, and
+fetches a signed configuration, signed release, inventory, and verified blob
+from each management lane on `ir-6`. It uploads a JSON report even when the
+probe fails. A successful report is not a full stable qualification.
+
+The gate checks the current boot's service journal for the candidate's
+activation and allows exactly one restart to load it. A second start, failed
+start, or missing journal evidence fails the gate. It then checks both nodes
+in parallel, sampling service state, PID, boot and invocation IDs, restart
+counter, and the running executable path every two seconds. The default window
+is 120 seconds (configurable from 10 to 600); the report includes process uptime
+and the observation duration. This checks the agent service, not the uptime
+of each individual transport worker or a longer soak.
+
+To enable the GitHub workflow, configure a `testing` environment with
+deployment branches restricted to the protected `main` branch. Set:
+
+- `CANARY_D1_READ_TOKEN` secret: a Cloudflare read-only token for the D1 lookup.
+- `CANARY_SSH_KEY` secret: a dedicated key restricted to the canary probe on
+  both hosts. Do not use an operator's general SSH key.
+- `CANARY_CLUSTER_ID` and `CANARY_KNOWN_HOSTS` variables: the testing cluster's
+  ID and previously verified SSH host-key entries for its two node addresses.
+
+Install `tools/canary-probe.py` as a root-owned, non-writable file at
+`/usr/local/libexec/tunnel-canary-probe.py` on both canary nodes. It requires
+Python 3.11 or newer and OpenSSL with Ed25519 support. Use a restricted
+`authorized_keys` entry such as
+`restrict,command="/usr/bin/python3 -I /usr/local/libexec/tunnel-canary-probe.py"`
+followed by the dedicated public key. The workflow must not have an
+unrestricted shell. Its runner needs SSH reachability to both canary nodes.
+
+An operator on an already authorized workstation can run the same checks
+before setting up Actions. From the repo root, with Wrangler and `gh` already
+authenticated:
+
+```sh
+node tools/canary-smoke.mjs --version v0.5.7 --cluster "$CANARY_CLUSTER_ID" \
+  --upgrade-started-at "$UPGRADE_STARTED_AT" \
+  --admin-ssh --report /tmp/tunnel-canary-smoke.json
+```
+
+### Run the controlled management failover gate
+
+After the read-only smoke passes, run this gate from an authorized operator
+workstation with root SSH to the two canaries and D1 write access. It is not
+enabled in the read-only Actions workflow. It refuses shared nodes and
+requires all three IPv4 loopback management paths to work before each case.
+
+```sh
+node tools/canary-failover.mjs --version v0.5.7 --cluster "$CANARY_CLUSTER_ID" \
+  --run-live --report /tmp/tunnel-canary-failover.json
+```
+
+Each case rejects only the chosen management loopback ports on `ir-6` using
+one temporary IPv4 `iptables` rule, with a systemd timer armed before the rule
+is inserted. The case leaves at least one path up, increments the canary's
+desired revision without changing its manifest, and requires the agent to
+apply that signed revision and report fresh heartbeat and telemetry while the
+fault is still active. It then removes the rule and checks all three paths
+and the original agent and worker PIDs on both nodes. The timer removes the
+rule if the controller is interrupted. Revisions are not rolled back.
+
+The default runs all six cases: each single loss and each sole survivor. Use
+`--cases single` or `--cases sole` for targeted reruns; neither subset counts
+as a complete failover gate. The recovery budget defaults to 150 seconds per
+case (`--recovery-seconds`, range 90 to 180). This covers local reachability
+failover, not transport-worker crashes or loss of the entire foreign relay.
+
+### Full qualification
+
 The canary should report, for at least seven days:
 
 - no listener collision or restart storm;

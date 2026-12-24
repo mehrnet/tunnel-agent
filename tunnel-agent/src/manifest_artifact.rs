@@ -54,9 +54,12 @@ fn sync_artifact(
     if artifact_is_installed(artifact, &destination)? {
         return Ok(destination);
     }
-    let parent = destination
-        .parent()
-        .expect("artifact destination has parent");
+    let parent = destination.parent().ok_or_else(|| {
+        format!(
+            "artifact destination {} has no parent directory",
+            destination.display()
+        )
+    })?;
     fs::create_dir_all(parent)
         .map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
     let cache_dir = state_dir.join("downloads");

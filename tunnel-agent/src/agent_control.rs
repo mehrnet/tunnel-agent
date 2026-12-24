@@ -59,7 +59,10 @@ pub(crate) fn prepare(
     let mut keys = HashMap::new();
     for lane in active_clients(config) {
         let Some(hpn) = &lane.hpnssh else { continue };
-        let client_spec = hpn.client.as_ref().expect("validated agent client");
+        let client_spec = hpn
+            .client
+            .as_ref()
+            .ok_or_else(|| format!("agent lane {:?} client settings are missing", lane.id))?;
         write_file(
             Path::new(&client_spec.known_hosts_file),
             &client_spec.known_host,
@@ -71,7 +74,7 @@ pub(crate) fn prepare(
         }
         let key = keys
             .get(&hpn.cluster_id)
-            .expect("inserted cluster control key");
+            .ok_or_else(|| format!("cluster control key for {} is unavailable", hpn.cluster_id))?;
         write_file(Path::new(&client_spec.identity_file), key, 0o600)?;
     }
     Ok(())
@@ -202,7 +205,7 @@ pub(crate) fn refresh_relay_documents(
     let etag = response
         .headers()
         .get(ETAG)
-        .and_then(|value| value.to_str().ok())
+        .and_then(|header_value| header_value.to_str().ok())
         .map(str::to_owned);
     let body = response
         .text()
@@ -307,7 +310,7 @@ fn read_relay_heartbeats(directory: &Path) -> Result<HashMap<String, u64>, Strin
         let Some(node_id) = file_name
             .to_str()
             .and_then(|name| name.strip_suffix(".json"))
-            .filter(|value| valid_uuid(value))
+            .filter(|candidate| valid_uuid(candidate))
             .map(str::to_owned)
         else {
             continue;

@@ -134,16 +134,21 @@ async fn wait_or_shutdown(delay: Duration, shutdown: &mut watch::Receiver<bool>)
 }
 
 #[cfg(unix)]
-pub(crate) async fn wait_for_shutdown() {
+pub(crate) async fn wait_for_shutdown() -> Result<(), String> {
     use tokio::signal::unix::{SignalKind, signal};
-    let mut terminate = signal(SignalKind::terminate()).expect("cannot install SIGTERM handler");
-    let mut interrupt = signal(SignalKind::interrupt()).expect("cannot install SIGINT handler");
+    let mut terminate = signal(SignalKind::terminate())
+        .map_err(|error| format!("cannot install SIGTERM handler: {error}"))?;
+    let mut interrupt = signal(SignalKind::interrupt())
+        .map_err(|error| format!("cannot install SIGINT handler: {error}"))?;
     tokio::select! { _ = terminate.recv() => {}, _ = interrupt.recv() => {} }
+    Ok(())
 }
 
 #[cfg(not(unix))]
-pub(crate) async fn wait_for_shutdown() {
-    let _ = tokio::signal::ctrl_c().await;
+pub(crate) async fn wait_for_shutdown() -> Result<(), String> {
+    tokio::signal::ctrl_c()
+        .await
+        .map_err(|error| format!("cannot install interrupt handler: {error}"))
 }
 
 pub(crate) struct RunningPlan {
@@ -172,7 +177,7 @@ impl RunningProcess {
 fn files_by_path(files: Vec<GeneratedFile>) -> HashMap<PathBuf, String> {
     files
         .into_iter()
-        .map(|item| (item.path, item.content))
+        .map(|generated| (generated.path, generated.content))
         .collect()
 }
 
@@ -181,7 +186,7 @@ fn references_path(spec: &ProcessSpec, path: &Path) -> bool {
         Path::new(arg) == path
             || arg
                 .split_once('=')
-                .is_some_and(|(_, value)| Path::new(value) == path)
+                .is_some_and(|(_, generated_path)| Path::new(generated_path) == path)
     })
 }
 
@@ -268,7 +273,7 @@ mod tests;
 
 pub(crate) async fn run(plan: CompiledPlan) -> Result<(), String> {
     let mut running = start_plan(plan).await?;
-    wait_for_shutdown().await;
+    wait_for_shutdown().await?;
     eprintln!("shutdown signal received");
     stop_plan(&mut running).await;
     Ok(())

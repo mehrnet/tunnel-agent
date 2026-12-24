@@ -8,7 +8,9 @@ set -eu
 : "${WSTUNNEL_BIN:?set WSTUNNEL_BIN}"
 : "${RATHOLE_BIN:?set RATHOLE_BIN}"
 : "${HPNSSH_PREFIX:?set HPNSSH_PREFIX}"
+: "${TUNNEL_LB_BIN:?set TUNNEL_LB_BIN}"
 : "${BUNDLE_OUTPUT_DIR:?set BUNDLE_OUTPUT_DIR}"
+lb_dir=$(dirname -- "$0")/lb
 
 case "$BUNDLE_TARGET" in
   x86_64-unknown-linux-musl) architecture=amd64 ;;
@@ -33,6 +35,13 @@ install -m 0755 "$TUNNEL_AGENT_BIN" "$root/bin/tunnel-agent"
 install -m 0755 "$WSTUNNEL_BIN" "$root/bin/wstunnel"
 install -m 0755 "$RATHOLE_BIN" "$root/bin/rathole"
 cp -a "$HPNSSH_PREFIX" "$root/hpnssh"
+mkdir -p "$root/lb"
+install -m 0755 "$TUNNEL_LB_BIN" "$root/lb/tunnel-lb2"
+install -m 0755 "$lb_dir/lb-health.py" "$root/lb/lb-health.py"
+install -m 0644 "$lb_dir/lb_health_lib.py" "$root/lb/lb_health_lib.py"
+install -m 0755 "$lb_dir/export-lb-telemetry.py" "$root/lb/export-lb-telemetry.py"
+install -m 0755 "$lb_dir/tunnel-soak.py" "$root/lb/tunnel-soak.py"
+install -m 0644 "$lb_dir/README.md" "$root/lb/README.md"
 
 cat > "$root/bundle.json" <<EOF
 {

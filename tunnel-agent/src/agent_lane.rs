@@ -142,10 +142,10 @@ pub fn compile(
     check_only: bool,
 ) -> Result<LaneCompilation, String> {
     if let Some(hpn) = &lane.hpnssh {
-        return Ok(match lane.role {
+        return match lane.role {
             AgentLaneRole::Server => compile_server(lane, bundle_root, state_dir, hpn),
             AgentLaneRole::Client => compile_client(lane, bundle_root, hpn),
-        });
+        };
     }
     agent_transports::compile(lane, bundle_root, state_dir, check_only)
 }
@@ -155,8 +155,11 @@ fn compile_server(
     bundle_root: &Path,
     state_dir: &Path,
     hpn: &HpnSshLane,
-) -> LaneCompilation {
-    let server = hpn.server.as_ref().expect("validated agent server");
+) -> Result<LaneCompilation, String> {
+    let server = hpn
+        .server
+        .as_ref()
+        .ok_or_else(|| format!("agent lane {:?} server settings are missing", lane.id))?;
     let config_path = state_dir
         .join("generated")
         .join(format!("agent-lane-{}.sshd_config", lane.id));
@@ -191,11 +194,18 @@ fn compile_server(
             port: lane.listener.port,
         },
     ];
-    (vec![process], vec![generated], listeners)
+    Ok((vec![process], vec![generated], listeners))
 }
 
-fn compile_client(lane: &AgentLane, bundle_root: &Path, hpn: &HpnSshLane) -> LaneCompilation {
-    let client = hpn.client.as_ref().expect("validated agent client");
+fn compile_client(
+    lane: &AgentLane,
+    bundle_root: &Path,
+    hpn: &HpnSshLane,
+) -> Result<LaneCompilation, String> {
+    let client = hpn
+        .client
+        .as_ref()
+        .ok_or_else(|| format!("agent lane {:?} client settings are missing", lane.id))?;
     let forward = format!(
         "{}:{}",
         authority(&lane.listener.bind, lane.listener.port),
@@ -236,14 +246,20 @@ fn compile_client(lane: &AgentLane, bundle_root: &Path, hpn: &HpnSshLane) -> Lan
         workdir: None,
         restart: lane.restart.clone(),
     };
-    (vec![tunnel], Vec::new(), Vec::new())
+    Ok((vec![tunnel], Vec::new(), Vec::new()))
 }
 
 pub(crate) fn compile_seed(
     target: &AgentTarget,
     bundle_root: &Path,
     state_dir: &Path,
-) -> (ProcessSpec, ListenerClaim) {
+) -> Result<(ProcessSpec, ListenerClaim), String> {
+    let parent = bundle_root.parent().ok_or_else(|| {
+        format!(
+            "agent bundle root {} has no parent directory",
+            bundle_root.display()
+        )
+    })?;
     let family = if target.host == "::1" { "v6" } else { "v4" };
     let id = format!("agent-seed-{family}-{}", target.port);
     let seed = ProcessSpec {
@@ -252,11 +268,7 @@ pub(crate) fn compile_seed(
             bundle_root.join("bin/tunnel-agent").display().to_string(),
             "seed-serve".to_owned(),
             "--root".to_owned(),
-            bundle_root
-                .parent()
-                .expect("bundle root has parent")
-                .display()
-                .to_string(),
+            parent.display().to_string(),
             "--listen".to_owned(),
             authority(&target.host, target.port),
             "--release-document".to_owned(),
@@ -276,7 +288,7 @@ pub(crate) fn compile_seed(
         bind: target.host.clone(),
         port: target.port,
     };
-    (seed, claim)
+    Ok((seed, claim))
 }
 
 fn render_server_config(server: &HpnSshServer, listener: &AgentListener) -> String {
@@ -347,9 +359,9 @@ pub(crate) fn authority(host: &str, port: u16) -> String {
     }
 }
 
-fn valid_known_host(value: &str, peer: &AgentPeer) -> bool {
+fn valid_known_host(known_host: &str, peer: &AgentPeer) -> bool {
     let expected = format!("[{}]:{} ", peer.host, peer.port);
-    let Some(key) = value.strip_prefix(&expected) else {
+    let Some(key) = known_host.strip_prefix(&expected) else {
         return false;
     };
     let mut fields = key.split_whitespace();
@@ -401,10 +413,10 @@ fn validate_restart(restart: &RestartPolicy, id: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn valid_host(value: &str) -> bool {
-    value.parse::<std::net::IpAddr>().is_ok()
-        || value.len() <= 253
-            && value.split('.').all(|label| {
+fn valid_host(host: &str) -> bool {
+    host.parse::<std::net::IpAddr>().is_ok()
+        || host.len() <= 253
+            && host.split('.').all(|label| {
                 !label.is_empty()
                     && label.len() <= 63
                     && !label.starts_with('-')

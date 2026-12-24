@@ -1,0 +1,66 @@
+name: Canary smoke
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Immutable version already assigned to the testing track
+        type: string
+        required: true
+      upgrade_started_at:
+        description: UTC timestamp recorded immediately before testing activation (YYYY-MM-DDTHH:MM:SSZ)
+        type: string
+        required: true
+      observe_seconds:
+        description: Post-upgrade observation window (10 to 600 seconds)
+        type: string
+        default: "120"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: w4r-testing-smoke
+  cancel-in-progress: false
+
+jobs:
+  live:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: testing
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: npm ci
+        working-directory: tunnel-api
+      - name: Check the testing cluster and save evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CANARY_D1_READ_TOKEN }}
+          CANARY_SSH_KEY: ${{ secrets.CANARY_SSH_KEY }}
+          CANARY_KNOWN_HOSTS: ${{ vars.CANARY_KNOWN_HOSTS }}
+          CANARY_CLUSTER_ID: ${{ vars.CANARY_CLUSTER_ID }}
+          CANARY_VERSION: ${{ inputs.version }}
+          UPGRADE_STARTED_AT: ${{ inputs.upgrade_started_at }}
+          OBSERVE_SECONDS: ${{ inputs.observe_seconds }}
+          WRANGLER_SEND_METRICS: "false"
+        run: |
+          umask 077
+          key="$RUNNER_TEMP/tunnel-canary.key"
+          hosts="$RUNNER_TEMP/tunnel-canary.known_hosts"
+          trap 'unlink "$key"; unlink "$hosts"' EXIT
+          printf '%s\n' "$CANARY_SSH_KEY" > "$key"
+          printf '%s\n' "$CANARY_KNOWN_HOSTS" > "$hosts"
+          unset CANARY_SSH_KEY
+          CANARY_SSH_KEY_FILE="$key" CANARY_KNOWN_HOSTS_FILE="$hosts" \
+            node tools/canary-smoke.mjs --version "$CANARY_VERSION" \
+              --cluster "$CANARY_CLUSTER_ID" --upgrade-started-at "$UPGRADE_STARTED_AT" \
+              --observe-seconds "$OBSERVE_SECONDS" --report canary-smoke.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: canary-smoke-report
+          path: canary-smoke.json

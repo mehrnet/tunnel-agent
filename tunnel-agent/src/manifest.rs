@@ -9,6 +9,8 @@ use std::{
 mod manifest_artifact;
 #[path = "manifest_compile.rs"]
 mod manifest_compile;
+#[path = "manifest_compile_rathole.rs"]
+mod manifest_compile_rathole;
 #[path = "manifest_compile_tunnels.rs"]
 mod manifest_compile_tunnels;
 #[path = "manifest_schema.rs"]

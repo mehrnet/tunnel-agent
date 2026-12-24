@@ -194,7 +194,9 @@ bundle_complete() {
   bundle_path=$1
   [ -x "$bundle_path/bin/tunnel-agent" ] && [ -x "$bundle_path/hpnssh/bin/hpnssh" ] && \
     [ -x "$bundle_path/hpnssh/sbin/hpnsshd" ] && [ -x "$bundle_path/bin/wstunnel" ] && \
-    [ -x "$bundle_path/bin/rathole" ]
+    [ -x "$bundle_path/bin/rathole" ] && [ -x "$bundle_path/lb/tunnel-lb2" ] && \
+    [ -x "$bundle_path/lb/lb-health.py" ] && [ -f "$bundle_path/lb/lb_health_lib.py" ] && \
+    [ -x "$bundle_path/lb/export-lb-telemetry.py" ] && [ -x "$bundle_path/lb/tunnel-soak.py" ]
 }
 
 is_chunk_manifest() {
@@ -390,6 +392,7 @@ else
 fi
 ln -s "releases/$bundle_version" "$ROOT/current.next"
 mv -Tf "$ROOT/current.next" "$ROOT/current"
+if [ ! -e "$ROOT/lb" ]; then ln -s "current/lb" "$ROOT/lb"; fi
 
 umask 077
 identity="$ETC_DIR/identity_ed25519"

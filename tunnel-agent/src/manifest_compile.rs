@@ -59,7 +59,7 @@ fn compile_plan(
         if let Some(target) = lane.seed_target()
             && seeds.insert((target.host.as_str(), target.port))
         {
-            let (seed, claim) = agent_lane::compile_seed(target, bundle_root, state_dir);
+            let (seed, claim) = agent_lane::compile_seed(target, bundle_root, state_dir)?;
             processes.push(seed);
             listeners.push(claim);
         }

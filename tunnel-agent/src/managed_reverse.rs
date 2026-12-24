@@ -271,11 +271,9 @@ impl ManagedReverse {
                 format!("bind_addr = \"127.0.0.1:{}\"", self.listener.port),
             ),
             ManagedRole::Client => {
-                let target = self
-                    .listener
-                    .target
-                    .as_ref()
-                    .expect("validated managed Rathole target");
+                let target = self.listener.target.as_ref().ok_or_else(|| {
+                    format!("managed lane {:?} Rathole target is missing", self.id)
+                })?;
                 (
                     "client",
                     format!(

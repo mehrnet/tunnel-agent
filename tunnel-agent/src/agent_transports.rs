@@ -85,7 +85,12 @@ impl WstunnelLane {
         Ok(())
     }
 
-    fn compile(&self, lane: &AgentLane, bundle: &Path, state: &Path) -> LaneCompilation {
+    fn compile(
+        &self,
+        lane: &AgentLane,
+        bundle: &Path,
+        state: &Path,
+    ) -> Result<LaneCompilation, String> {
         let mut argv = vec![
             bundle.join("bin/wstunnel").display().to_string(),
             match lane.role {
@@ -119,7 +124,7 @@ impl WstunnelLane {
                 .into()
             }
             AgentLaneRole::Client => {
-                self.client_args(lane, &mut argv);
+                self.client_args(lane, &mut argv)?;
                 env.insert("SSL_CERT_FILE".to_owned(), self.peer_ca_file.clone());
                 Vec::new()
             }
@@ -131,7 +136,7 @@ impl WstunnelLane {
             workdir: None,
             restart: lane.restart.clone(),
         };
-        (vec![process], files, listeners)
+        Ok((vec![process], files, listeners))
     }
 
     fn server_args(&self, lane: &AgentLane, argv: &mut Vec<String>, state: &Path) -> GeneratedFile {
@@ -152,11 +157,18 @@ impl WstunnelLane {
         GeneratedFile { path, content }
     }
 
-    fn client_args(&self, lane: &AgentLane, argv: &mut Vec<String>) {
-        let target = self.target.as_ref().expect("validated WSTunnel target");
+    fn client_args(&self, lane: &AgentLane, argv: &mut Vec<String>) -> Result<(), String> {
+        let target = self
+            .target
+            .as_ref()
+            .ok_or_else(|| format!("agent lane {:?} WSTunnel target is missing", lane.id))?;
+        let tls_name = self
+            .tls_name
+            .clone()
+            .ok_or_else(|| format!("agent lane {:?} WSTunnel TLS name is missing", lane.id))?;
         argv.extend([
             "--tls-sni-override".to_owned(),
-            self.tls_name.clone().expect("validated TLS name"),
+            tls_name,
             "--tls-verify-certificate".to_owned(),
             "--reverse-tunnel-connection-retry-max-backoff".to_owned(),
             "15s".to_owned(),
@@ -168,6 +180,7 @@ impl WstunnelLane {
             ),
             format!("wss://{}", authority(&lane.peer.host, lane.peer.port)),
         ]);
+        Ok(())
     }
 }
 
@@ -197,14 +210,16 @@ pub(crate) fn compile(
     check_only: bool,
 ) -> Result<LaneCompilation, String> {
     if let Some(wstunnel) = &lane.wstunnel {
-        return Ok(wstunnel.compile(lane, bundle, state));
+        return wstunnel.compile(lane, bundle, state);
     }
-    let plan = lane
+    let rathole = lane
         .rathole
         .as_ref()
-        .expect("validated Rathole settings")
-        .contract(lane)
-        .compile(&bundle.join("bin/rathole"), bundle, state, check_only)?;
+        .ok_or_else(|| format!("agent lane {:?} requires transport settings", lane.id))?;
+    let plan =
+        rathole
+            .contract(lane)
+            .compile(&bundle.join("bin/rathole"), bundle, state, check_only)?;
     let mut process = plan.process;
     process.restart = lane.restart.clone();
     process

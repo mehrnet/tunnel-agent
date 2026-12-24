@@ -67,6 +67,7 @@ jobs:
             --output type=local,dest=rust-output \
             .
           test -x rust-output/tunnel-agent
+          test -x rust-output/tunnel-lb2
           test -x rust-output/wstunnel
       - name: Build static Rathole
         shell: bash
@@ -108,6 +109,7 @@ jobs:
           WSTUNNEL_BIN: rust-output/wstunnel
           RATHOLE_BIN: rathole-output/rathole
           HPNSSH_PREFIX: hpn-output/hpnssh
+          TUNNEL_LB_BIN: rust-output/tunnel-lb2
           BUNDLE_OUTPUT_DIR: release
         run: |
           chmod +x tools/bundle.sh
@@ -126,6 +128,7 @@ jobs:
         run: |
           for binary in \
             rust-output/tunnel-agent \
+            rust-output/tunnel-lb2 \
             rust-output/wstunnel \
             rathole-output/rathole \
             hpn-output/hpnssh/bin/hpnssh \

@@ -72,34 +72,48 @@ fn command_version(name: &str, flag: &str) -> bool {
 
 pub(crate) fn valid(routes: &[PublicPort]) -> Result<(), String> {
     let mut claims = HashSet::new();
-    for route in routes {
-        if !crate::identity::valid_uuid(&route.cluster_id)
-            || !crate::identity::valid_uuid(&route.lane_id)
-            || route
-                .fallback_lane_id
-                .as_deref()
-                .is_some_and(|id| !crate::identity::valid_uuid(id) || id == route.lane_id)
-            || route.fallback.is_some() != route.fallback_lane_id.is_some()
-            || route.address.is_unspecified()
-            || route.address.is_loopback()
-            || route.address.is_multicast()
-            || route.address.is_broadcast()
-            || route.port == 0
-            || route.primary < 1024
-            || route.primary == route.port
-            || route
-                .fallback
-                .is_some_and(|port| port < 1024 || port == route.primary || port == route.port)
-            || !claims.insert((route.address, route.port))
-            || match &route.tls_server_name {
-                Some(name) => route.forward_udp || !valid_tls_name(name),
-                None => !route.forward_udp || route.fallback.is_some(),
-            }
-        {
-            return Err("invalid public ingress address, ports, or TLS probe name".to_owned());
-        }
+    if routes.iter().all(|route| valid_route(route, &mut claims)) {
+        Ok(())
+    } else {
+        Err("invalid public ingress address, ports, or TLS probe name".to_owned())
     }
-    Ok(())
+}
+
+fn valid_route(route: &PublicPort, claims: &mut HashSet<(Ipv4Addr, u16)>) -> bool {
+    valid_lane_ids(route)
+        && valid_address_and_ports(route)
+        && valid_probe_mode(route)
+        && claims.insert((route.address, route.port))
+}
+
+fn valid_lane_ids(route: &PublicPort) -> bool {
+    crate::identity::valid_uuid(&route.cluster_id)
+        && crate::identity::valid_uuid(&route.lane_id)
+        && route
+            .fallback_lane_id
+            .as_deref()
+            .is_none_or(|id| crate::identity::valid_uuid(id) && id != route.lane_id)
+        && (route.fallback.is_some() == route.fallback_lane_id.is_some())
+}
+
+fn valid_address_and_ports(route: &PublicPort) -> bool {
+    !route.address.is_unspecified()
+        && !route.address.is_loopback()
+        && !route.address.is_multicast()
+        && !route.address.is_broadcast()
+        && route.port != 0
+        && route.primary >= 1024
+        && route.primary != route.port
+        && route
+            .fallback
+            .is_none_or(|port| port >= 1024 && port != route.primary && port != route.port)
+}
+
+fn valid_probe_mode(route: &PublicPort) -> bool {
+    match &route.tls_server_name {
+        Some(name) => !route.forward_udp && valid_tls_name(name),
+        None => route.forward_udp && route.fallback.is_none(),
+    }
 }
 
 pub(crate) fn valid_tls_name(name: &str) -> bool {
@@ -395,7 +409,7 @@ fn allow_loopback_dnat(interface: &str) -> Result<(), String> {
     if iptables(&[["-t", "raw", "-C", "PREROUTING"].as_slice(), &rule].concat()).is_err() {
         iptables(&[["-t", "raw", "-I", "PREROUTING", "1"].as_slice(), &rule].concat())?;
     }
-    if std::fs::read_to_string(&sysctl).is_ok_and(|value| value.trim() == "1") {
+    if std::fs::read_to_string(&sysctl).is_ok_and(|setting| setting.trim() == "1") {
         return Ok(());
     }
     std::fs::write(sysctl, "1").map_err(|error| format!("cannot enable loopback DNAT: {error}"))
@@ -424,11 +438,11 @@ fn restore(script: &str) -> Result<(), String> {
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|error| format!("cannot start iptables-restore: {error}"))?;
-    let delivery = process
+    let mut stdin = process
         .stdin
         .take()
-        .expect("piped child input")
-        .write_all(script.as_bytes());
+        .ok_or_else(|| "iptables-restore did not expose its stdin pipe".to_owned())?;
+    let delivery = stdin.write_all(script.as_bytes());
     let output = process
         .wait_with_output()
         .map_err(|error| error.to_string())?;
